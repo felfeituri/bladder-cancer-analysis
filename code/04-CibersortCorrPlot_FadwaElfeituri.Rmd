@@ -1,0 +1,216 @@
+---
+title: "Cibersort Corr plot"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(ggplot2)
+library(corrplot)
+library(knitr)
+library(tidyr)
+library(dplyr)
+#install.packages("magrittr")
+library(magrittr)
+#install.packages("directlabels")
+```
+
+# Cibersort based Correlation plot - R Markdown
+
+* Read in output from Cibersort online (tumor samples only)
+* Split into Relapse and No-relapse (Relapse-free) groups. So you have one cibersort object for each group of interest. 
+* Correlation plots against the two groups
+
+## Read in cibersort output from online web
+```{r}
+# Read in cibersort output - rows are samples, columns are immune cell types
+cibersortDataNormal = read.csv("input/CIBERSORTx_BCNormal_Results.txt",
+                         header=TRUE, row.names=1, sep="\t")
+knitr::kable(cibersortDataNormal[1:5, 1:4], caption = "cibersort data")
+
+# Read in cibersort output - rows are samples, columns are immune cell types
+cibersortDataTumor = read.csv("input/CIBERSORTx_BCSurrMucosa_Results.txt",
+                         header=TRUE, row.names=1, sep="\t")
+knitr::kable(cibersortDataTumor[1:5, 1:4], caption = "cibersort data")
+```
+
+
+## Formatting data for Correlation plot
+
+Function does the following steps
+
+* For correlation plot we only need the 22 immune cell data. Remove the last 3 columns on the right
+* If the same variable has 0 across both dataframes , then its safe to remove them. Identify columns with all zeroes in each data frame. Look for 0 across both dataframes and remove them
+* Returns the cleaned data frame as a list
+
+```{r}
+
+## load function into the R environment
+source("funcCorr.R")
+
+## Calling function to clean data for corr plot
+result <- funcFormatDataForCorr(cibersortDataTumor, cibersortDataNormal)
+
+# Access the individual data frames --- REMEMBER WHICH GROUPS are df1 and df2
+df1Final <- result$df1Final #Relapse
+df2Final <- result$df2Final #Relapsefree
+
+# check how many variables were lost. In this case we went from 22 immune variables to 21 
+dim(df1Final)
+dim(df2Final)
+```
+
+
+## Correlation plot only works if the row dimension are the same
+```{r}
+
+########## 
+# so use this code
+
+# Create a empty matrix to hold correlation values
+correlation_matrix_temp <- matrix(nrow = ncol(df1Final),
+                             ncol = ncol(df2Final))
+
+
+# Calculate correlation for each pair of columnsin a loop
+for (i in 1:ncol(df1Final)) {
+    for (j in 1:ncol(df2Final)) {
+        
+        # save as vectors
+        x <- df1Final[, i]
+        y <- df2Final[, j]
+        
+        #ensure length is same
+        if(length(x) >= length(y)) {
+            # x is longer
+            length(y) <- length(x) #extend the length of the shorter variable
+            
+        } else {
+            # y is longer
+            length(x) <- length(y) #extend the length of the shorter variable
+        } 
+        # calculate correlation
+        correlation_matrix_temp[i, j] <- cor(x,  y)
+    }
+}
+
+rownames(correlation_matrix_temp) <- colnames(df1Final)
+colnames(correlation_matrix_temp) <- colnames(df1Final)
+
+# Convert to a data frame for better readability. Add col and row names
+correlation_matrix <- as.data.frame(correlation_matrix_temp)
+rownames(correlation_matrix) <- colnames(df1Final)
+colnames(correlation_matrix) <- colnames(df1Final)
+```
+
+
+## Calculate corrleation matrix and plot the diagonal elements as a bar graph
+```{r}
+
+### Calculate correlation matrix
+###correlation_matrix <- cor(df1Final, df2Final)
+
+# Extract diagonal elements (correlations between corresponding columns)
+corresponding_correlations <- diag(correlation_matrix_temp)
+
+# Create the bar plot with variable names
+barplot(corresponding_correlations, 
+        main="Correlation of Corresponding Columns", 
+        ylab="Correlation", 
+        col="skyblue", 
+        names.arg = names(df1Final),  
+        las = 2,  # Rotate axis labels to 90deg
+        cex.names = 0.7)  
+```
+
+## Correlation plot interpretation
+
+### Axes
+
+When you run `correlation_matrix <- cor(x, y)`, this is how the correlation matrix is built:
+
+* Note : `X-axis (horizontal)`: Represents the columns of `y` 
+* Note: `Y-axis (vertical)`: Represents the columns of `x` 
+
+In our example we did :
+
+* `funcFormatDataForCorr(cibersortDataRelapse, cibersortDataRelapseFree)`
+* In our case, `x` or `df1` is `Relapse` and 
+* `y` or `df2` is `RelapseFree`
+
+### Colors and Sizes
+
+* Red: Represents positive correlations.
+* White: Represents no correlation.
+* Blue: Represents negative correlations
+* The areas of circles or squares show the absolute value of corresponding correlation coefficients. So bigger the size of the circle, higher the correlation value
+
+More information here: https://cran.r-project.org/web/packages/corrplot/vignettes/corrplot-intro.html
+
+## Correlation plot
+```{r}
+## correlation plot
+filename1 <- paste0("output/", "out_correlationplot.pdf")
+pdf(filename1, width=10, height=8)
+corrplot(
+  correlation_matrix_temp, 
+  method = "circle", 
+  type = "upper", 
+  col = colorRampPalette(c("blue", "white", "red"))(200),
+  tl.cex = 0.8, # Text label size
+  number.cex = 0.8, 
+  tl.col = "black" # Text label color
+)
+dev.off()
+```
+
+## Insert the built image in the Rmarkdown
+```{r}
+# Display the saved PDF plot in the document
+knitr::include_graphics("output/out_correlationplot.pdf")
+```
+
+## Correlation plot - show only significant results from correlation test
+* Run a spearman rank correlation test
+* Save results
+* Run another correlation plot. This one only shows significant results with p < 0.05
+Everything else hidden
+```{r, warning=FALSE}
+library(psych)
+
+# correlation test with p value and r value
+corr_test_res <- psych::corr.test(df1Final, df2Final, method="spearman")
+
+# make a copy 
+corr_test_res2 <- corr_test_res 
+
+# find cells with p-values > 0.05 and replace corresponding
+# correlations coefficients with zero
+corr_test_res2$r[corr_test_res2$p > 0.05] <- 0
+
+# plot another correlatin plot -this time only showing sig values
+filename2 <- paste0("output/", "out_correlationplot_signif.pdf")
+pdf(filename2, width=10, height=8)
+corrplot(corr_test_res2$r, 
+         p.mat = corr_test_res2$p, 
+         #insig = "p-value", 
+         method = "square", 
+         type = "upper", 
+         #is.corr=T,
+         col = colorRampPalette(c("blue", "white", "red"))(200),
+         tl.cex = 0.5, # Text label size
+         number.cex = 0.8, 
+         tl.col = "black") # Text label color
+dev.off()
+```
+
+
+## Insert the built image in the Rmarkdown
+```{r}
+# Display the saved PDF plot in the document
+knitr::include_graphics("output/out_correlationplot_signif.pdf")
+```
+#### Build HTML / PDF
+
